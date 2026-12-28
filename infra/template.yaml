@@ -1,0 +1,346 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: MetroMart serverless data lake (design; lint-checked, not deployed)
+Parameters:
+  AlertEmail: {Type: String, Default: ops@example.com}
+  ScriptBucket: {Type: String, Description: "Existing bucket holding glue_job.py, rules.zip and contracts"}
+Resources:
+  DataKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: MetroMart data key, owned by the platform team
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: Admin, Effect: Allow, Principal: {AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}, Action: "kms:*", Resource: "*"}
+  DataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "metromart-lake-${AWS::AccountId}-${AWS::Region}"
+      VersioningConfiguration: {Status: Enabled}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: !GetAtt DataKey.Arn}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: raw, Status: Enabled, Prefix: raw/, ExpirationInDays: 730, Transitions: [{StorageClass: STANDARD_IA, TransitionInDays: 30}, {StorageClass: GLACIER, TransitionInDays: 180}]}
+          - {Id: quarantine, Status: Enabled, Prefix: quarantine/, ExpirationInDays: 90}
+          - {Id: athena, Status: Enabled, Prefix: athena-results/, ExpirationInDays: 14}
+          - {Id: old-versions, Status: Enabled, NoncurrentVersionExpiration: {NoncurrentDays: 90}}
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt DataBucket.Arn, !Sub "${DataBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  Events:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      ShardCount: 1
+      RetentionPeriodHours: 24
+      StreamEncryption: {EncryptionType: KMS, KeyId: !Ref DataKey}
+
+  IngestionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Version: "2012-10-17", Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]}
+      Policies:
+        - PolicyName: ingest
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${DataBucket.Arn}/raw/*"}
+              - {Effect: Allow, Action: ["kinesis:PutRecord", "kinesis:PutRecords"], Resource: !GetAtt Events.Arn}
+              - {Effect: Allow, Action: "kms:GenerateDataKey", Resource: !GetAtt DataKey.Arn}
+  TransformRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Version: "2012-10-17", Statement: [{Effect: Allow, Principal: {Service: glue.amazonaws.com}, Action: "sts:AssumeRole"}]}
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSGlueServiceRole"]
+      Policies:
+        - PolicyName: transform
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${DataBucket.Arn}/raw/*", !Sub "arn:${AWS::Partition}:s3:::${ScriptBucket}/*"]}
+              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource: [!Sub "${DataBucket.Arn}/curated/*", !Sub "${DataBucket.Arn}/quarantine/*"]}
+              - {Effect: Allow, Action: "s3:ListBucket", Resource: !GetAtt DataBucket.Arn}
+              - {Effect: Allow, Action: ["kms:Decrypt", "kms:GenerateDataKey"], Resource: !GetAtt DataKey.Arn}
+              - {Effect: Allow, Action: "cloudwatch:PutMetricData", Resource: "*"}
+              - {Effect: Deny, Action: ["s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${DataBucket.Arn}/raw/*"}
+  AnalyticsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Version: "2012-10-17", Statement: [{Effect: Allow, Principal: {AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}, Action: "sts:AssumeRole"}]}
+      Policies:
+        - PolicyName: read-curated
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${DataBucket.Arn}/curated/*"}
+              - {Effect: Allow, Action: ["s3:ListBucket", "s3:GetBucketLocation"], Resource: !GetAtt DataBucket.Arn}
+              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${DataBucket.Arn}/athena-results/*"}
+              - {Effect: Allow, Action: ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults", "athena:GetWorkGroup"], Resource: !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/metromart"}
+              - Effect: Allow
+                Action: ["glue:GetDatabase", "glue:GetTable", "glue:GetTables", "glue:GetPartitions"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/metromart"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/metromart/*"
+              - {Effect: Allow, Action: ["kms:Decrypt", "kms:GenerateDataKey"], Resource: !GetAtt DataKey.Arn}
+              - {Effect: Deny, Action: "s3:*", Resource: [!Sub "${DataBucket.Arn}/raw/*", !Sub "${DataBucket.Arn}/quarantine/*"]}
+
+  Database:
+    Type: AWS::Glue::Database
+    Properties: {CatalogId: !Ref AWS::AccountId, DatabaseInput: {Name: metromart}}
+  TableOrders:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: orders
+        TableType: EXTERNAL_TABLE
+        PartitionKeys: [{Name: order_month, Type: string}]
+        Parameters:
+          classification: parquet
+          projection.enabled: "true"
+          projection.order_month.type: date
+          projection.order_month.format: yyyy-MM
+          projection.order_month.range: "2025-01,NOW"
+          projection.order_month.interval: "1"
+          projection.order_month.interval.unit: MONTHS
+        StorageDescriptor:
+          Location: !Sub "s3://${DataBucket}/curated/orders/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: order_id, Type: "string"}
+            - {Name: customer_id, Type: "string"}
+            - {Name: product_id, Type: "string"}
+            - {Name: channel, Type: "string"}
+            - {Name: order_timestamp, Type: "timestamp"}
+            - {Name: quantity, Type: "int"}
+            - {Name: unit_price, Type: "decimal(12,2)"}
+            - {Name: discount, Type: "decimal(12,2)"}
+            - {Name: order_status, Type: "string"}
+            - {Name: _file_id, Type: "int"}
+            - {Name: _row, Type: "bigint"}
+            - {Name: gross_amount, Type: "decimal(14,2)"}
+            - {Name: net_amount, Type: "decimal(14,2)"}
+  TablePayments:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: payments
+        TableType: EXTERNAL_TABLE
+        PartitionKeys: [{Name: payment_month, Type: string}]
+        Parameters:
+          classification: parquet
+          projection.enabled: "true"
+          projection.payment_month.type: date
+          projection.payment_month.format: yyyy-MM
+          projection.payment_month.range: "2025-01,NOW"
+          projection.payment_month.interval: "1"
+          projection.payment_month.interval.unit: MONTHS
+        StorageDescriptor:
+          Location: !Sub "s3://${DataBucket}/curated/payments/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: payment_id, Type: "string"}
+            - {Name: order_id, Type: "string"}
+            - {Name: payment_timestamp, Type: "timestamp"}
+            - {Name: payment_amount, Type: "decimal(12,2)"}
+            - {Name: payment_status, Type: "string"}
+            - {Name: payment_method, Type: "string"}
+            - {Name: _file_id, Type: "int"}
+            - {Name: _row, Type: "bigint"}
+  TableInventory:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: inventory_events
+        TableType: EXTERNAL_TABLE
+        PartitionKeys: [{Name: event_month, Type: string}]
+        Parameters:
+          classification: parquet
+          projection.enabled: "true"
+          projection.event_month.type: date
+          projection.event_month.format: yyyy-MM
+          projection.event_month.range: "2025-01,NOW"
+          projection.event_month.interval: "1"
+          projection.event_month.interval.unit: MONTHS
+        StorageDescriptor:
+          Location: !Sub "s3://${DataBucket}/curated/inventory/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: event_id, Type: "string"}
+            - {Name: product_id, Type: "string"}
+            - {Name: event_timestamp, Type: "timestamp"}
+            - {Name: location_id, Type: "string"}
+            - {Name: stock_change, Type: "int"}
+            - {Name: event_type, Type: "string"}
+            - {Name: _file_id, Type: "int"}
+            - {Name: _row, Type: "bigint"}
+  TableDelivery:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: delivery_events
+        TableType: EXTERNAL_TABLE
+        PartitionKeys: [{Name: event_month, Type: string}]
+        Parameters:
+          classification: parquet
+          projection.enabled: "true"
+          projection.event_month.type: date
+          projection.event_month.format: yyyy-MM
+          projection.event_month.range: "2025-01,NOW"
+          projection.event_month.interval: "1"
+          projection.event_month.interval.unit: MONTHS
+        StorageDescriptor:
+          Location: !Sub "s3://${DataBucket}/curated/delivery/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: event_id, Type: "string"}
+            - {Name: order_id, Type: "string"}
+            - {Name: event_timestamp, Type: "timestamp"}
+            - {Name: delivery_status, Type: "string"}
+            - {Name: location_id, Type: "string"}
+            - {Name: _file_id, Type: "int"}
+            - {Name: _row, Type: "bigint"}
+  TableCustomers:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: customers
+        TableType: EXTERNAL_TABLE
+        StorageDescriptor:
+          Location: !Sub "s3://${DataBucket}/curated/customers/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: customer_id, Type: "string"}
+            - {Name: city, Type: "string"}
+            - {Name: customer_segment, Type: "string"}
+            - {Name: _file_id, Type: "int"}
+            - {Name: _row, Type: "bigint"}
+  WorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: metromart
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 1073741824
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${DataBucket}/athena-results/"
+          EncryptionConfiguration: {EncryptionOption: SSE_KMS, KmsKey: !GetAtt DataKey.Arn}
+
+  TransformJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: metromart-transform
+      Role: !GetAtt TransformRole.Arn
+      GlueVersion: "5.0"
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      ExecutionProperty: {MaxConcurrentRuns: 1}
+      Command: {Name: glueetl, PythonVersion: "3", ScriptLocation: !Sub "s3://${ScriptBucket}/glue_job.py"}
+      DefaultArguments:
+        "--extra-py-files": !Sub "s3://${ScriptBucket}/rules.zip"
+        "--extra-files": !Sub "s3://${ScriptBucket}/contracts/customers.json,s3://${ScriptBucket}/contracts/orders.json,s3://${ScriptBucket}/contracts/payments.json,s3://${ScriptBucket}/contracts/inventory.json,s3://${ScriptBucket}/contracts/delivery.json"
+        "--bucket": !Ref DataBucket
+
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties: {Subscription: [{Protocol: email, Endpoint: !Ref AlertEmail}]}
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Version: "2012-10-17", Statement: [{Effect: Allow, Principal: {Service: states.amazonaws.com}, Action: "sts:AssumeRole"}]}
+      Policies:
+        - PolicyName: run
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: ["glue:StartJobRun", "glue:GetJobRun", "glue:BatchStopJobRun"], Resource: !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/metromart-transform"}
+              - {Effect: Allow, Action: "sns:Publish", Resource: !Ref Alerts}
+  Pipeline:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      RoleArn: !GetAtt PipelineRole.Arn
+      DefinitionString: !Sub |
+        {"StartAt": "Transform", "States": {
+          "Transform": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Parameters": {"JobName": "${TransformJob}", "Arguments": {"--source.$": "$.source", "--key.$": "$.key"}},
+            "Retry": [{"ErrorEquals": ["States.ALL"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2}],
+            "Catch": [{"ErrorEquals": ["States.ALL"], "Next": "Notify"}], "End": true},
+          "Notify": {"Type": "Task", "Resource": "arn:aws:states:::sns:publish",
+            "Parameters": {"TopicArn": "${Alerts}", "Message.$": "States.JsonToString($)"}, "Next": "Failed"},
+          "Failed": {"Type": "Fail"}}}
+  FailedRunAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions: [{Name: StateMachineArn, Value: !Ref Pipeline}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  FreshnessAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/States
+      MetricName: ExecutionsSucceeded
+      Dimensions: [{Name: StateMachineArn, Value: !Ref Pipeline}]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 24
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Alerts]
+  RejectRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: MetroMart
+      MetricName: RejectRatePercent
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]

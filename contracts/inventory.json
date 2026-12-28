@@ -1,0 +1,4 @@
+{"source":"inventory","version":1,"key":"event_id","partition_column":"event_month","time_column":"event_timestamp","mutable":false,
+ "fields":{"event_id":"string","product_id":"string","event_timestamp":"timestamp","location_id":"string","stock_change":"signed_int","event_type":"string"},
+ "aliases":{"sku":"product_id","delta":"stock_change"},
+ "accepted":{"event_type":{"restock":"restock","sale":"sale","return":"return","adjustment":"adjustment"}}}

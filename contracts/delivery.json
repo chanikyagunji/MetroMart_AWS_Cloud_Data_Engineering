@@ -1,0 +1,4 @@
+{"source":"delivery","version":1,"key":"event_id","partition_column":"event_month","time_column":"event_timestamp","mutable":false,
+ "fields":{"event_id":"string","order_id":"string","event_timestamp":"timestamp","delivery_status":"string","location_id":"string"},
+ "aliases":{"status":"delivery_status"},
+ "accepted":{"delivery_status":{"dispatched":"dispatched","in_transit":"in_transit","in transit":"in_transit","delivered":"delivered","failed":"failed"}}}

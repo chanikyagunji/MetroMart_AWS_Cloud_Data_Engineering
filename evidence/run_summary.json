@@ -1,0 +1,51 @@
+{
+  "stream": {
+    "read": 5272,
+    "accepted": 5197,
+    "duplicate": 49,
+    "rejected": 26,
+    "late": 19
+  },
+  "batch_and_stream_transform": {
+    "customers": {
+      "input": 2000,
+      "accepted": 2000,
+      "rejected": 0,
+      "duplicate": 0,
+      "inserted": 2000,
+      "bad_files": 0
+    },
+    "orders": {
+      "input": 24870,
+      "accepted": 24800,
+      "rejected": 70,
+      "duplicate": 200,
+      "inserted": 24600,
+      "bad_files": 0
+    },
+    "payments": {
+      "input": 17251,
+      "accepted": 17251,
+      "rejected": 0,
+      "duplicate": 0,
+      "inserted": 17251,
+      "bad_files": 0
+    },
+    "inventory": {
+      "input": 5000,
+      "accepted": 5000,
+      "rejected": 0,
+      "duplicate": 0,
+      "inserted": 5000,
+      "bad_files": 0
+    },
+    "delivery": {
+      "input": 4768,
+      "accepted": 4768,
+      "rejected": 0,
+      "duplicate": 0,
+      "inserted": 4768,
+      "bad_files": 0
+    }
+  }
+}

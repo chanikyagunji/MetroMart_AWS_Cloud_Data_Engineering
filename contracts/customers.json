@@ -1,0 +1,4 @@
+{"source":"customers","version":1,"key":"customer_id","partition_column":null,"time_column":null,"mutable":true,
+ "fields":{"customer_id":"string","city":"string","customer_segment":"string","email":"sensitive"},
+ "aliases":{"segment":"customer_segment"},
+ "accepted":{}}

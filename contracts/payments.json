@@ -1,0 +1,5 @@
+{"source":"payments","version":1,"key":"payment_id","partition_column":"payment_month","time_column":"payment_timestamp","mutable":true,
+ "fields":{"payment_id":"string","order_id":"string","payment_timestamp":"timestamp","payment_amount":"money","payment_status":"string","payment_method":"string"},
+ "aliases":{"amount":"payment_amount","status":"payment_status","method":"payment_method"},
+ "accepted":{"payment_status":{"success":"success","captured":"success","paid":"success","failed":"failed","declined":"failed","refunded":"refunded"},
+             "payment_method":{"upi":"upi","card":"card","credit_card":"card","cash":"cash","cod":"cash","netbanking":"netbanking"}}}
