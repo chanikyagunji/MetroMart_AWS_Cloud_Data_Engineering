@@ -82,11 +82,11 @@ Quality and freshness by source and run, with rejected-record rate and ingestion
 
 | source | run_id | status | input_count | accepted_count | rejected_count | duplicate_count | rejected_pct | latency_seconds | last_arrival |
 |---|---|---|---|---|---|---|---|---|---|
-| customers | 2026-12-28T081052-e9016c | SUCCEEDED | 2000 | 2000 | 0 | 0 | 0.0 | 11 | 2026-12-28 08:10:52.678278 |
-| orders | 2026-12-28T081052-e9016c | SUCCEEDED_WITH_QUARANTINE | 24870 | 24800 | 70 | 200 | 0.28 | 25 | 2026-12-28 08:10:52.870064 |
-| payments | 2026-12-28T081052-e9016c | SUCCEEDED | 17251 | 17251 | 0 | 0 | 0.0 | 32 | 2026-12-28 08:10:52.868932 |
-| inventory | 2026-12-28T081052-e9016c | SUCCEEDED | 5000 | 5000 | 0 | 0 | 0.0 | 33 | 2026-12-28 08:10:52.684646 |
-| delivery | 2026-12-28T081052-e9016c | SUCCEEDED | 4768 | 4768 | 0 | 0 | 0.0 | 34 | 2026-12-28 08:10:52.685809 |
+| customers | 2026-12-28T081429-340821 | SUCCEEDED | 2000 | 2000 | 0 | 0 | 0.0 | 11 | 2026-12-28 08:14:29.663194 |
+| orders | 2026-12-28T081429-340821 | SUCCEEDED_WITH_QUARANTINE | 24870 | 24800 | 70 | 200 | 0.28 | 24 | 2026-12-28 08:14:29.849052 |
+| payments | 2026-12-28T081429-340821 | SUCCEEDED | 17251 | 17251 | 0 | 0 | 0.0 | 32 | 2026-12-28 08:14:29.847778 |
+| inventory | 2026-12-28T081429-340821 | SUCCEEDED | 5000 | 5000 | 0 | 0 | 0.0 | 33 | 2026-12-28 08:14:29.669250 |
+| delivery | 2026-12-28T081429-340821 | SUCCEEDED | 4768 | 4768 | 0 | 0 | 0.0 | 34 | 2026-12-28 08:14:29.670263 |
 
 5 of 5 rows shown.
 

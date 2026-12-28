@@ -12,7 +12,7 @@ Produced by `python scripts/failure_tests.py` (local simulation, 3,000-order dat
 - Partitions rewritten: ['order_month=2026-12']; untouched: ['order_month=2026-10', 'order_month=2026-11']
 - 40 days behind: quarantined as beyond_lookback: {'read': 1, 'accepted': 0, 'duplicate': 0, 'rejected': 1, 'late': 1}
 - Re-sent with backfill=True: {'read': 1, 'accepted': 1, 'duplicate': 0, 'rejected': 0, 'late': 1}
-- The order moved to its new month and was not counted twice (order count unchanged).
+- The late versions replaced the same order (the backfilled one moved it to November); order count unchanged.
 
 ## 3. Schema drift
 - Known alias quantity -> qty adapted: {'input': 100, 'accepted': 100, 'rejected': 0, 'duplicate': 100, 'inserted': 0, 'bad_files': 0}
